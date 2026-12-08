@@ -99,7 +99,7 @@ export const shareInvoicePDF = async (invoice) => {
       await navigator.share({
         files: [file],
         title: `Invoice ${invoiceNumber}`,
-        text: `Thomson Casa Invoice ${invoiceNumber}`,
+        text: `Thomson Invoice ${invoiceNumber}`,
       });
 
       return "shared";
@@ -123,7 +123,7 @@ export const shareInvoiceWhatsApp = (invoice) => {
   const invoiceNumber = getInvoiceNumber(invoice);
 
   const message =
-    `Thomson Casa\n` +
+    `Thomson\n` +
     `Invoice: ${invoiceNumber}\n` +
     `Customer: ${invoice.customer || ""}\n` +
     `Total: Rs. ${Number(

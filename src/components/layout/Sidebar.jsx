@@ -130,14 +130,14 @@ function Sidebar({ sidebarOpen, setSidebarOpen }) {
         `}
       >
         {/* Logo Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 h-20 sm:h-24 shrink-0 border-b border-[#00000026]">
-          <div className="min-w-0">
+        <div className="relative flex items-center justify-center px-5 sm:px-6 h-20 sm:h-24 shrink-0 border-b border-[#00000026]">
+          <div className="flex flex-col items-center text-center">
             <h2 className="text-xl sm:text-2xl font-bold text-[#465C8F] whitespace-nowrap">
-              Thomson Casa
+              Thomson
             </h2>
 
             <p className="text-[#979797] text-xs sm:text-sm">
-              Supply ERP
+              Admin
             </p>
           </div>
 

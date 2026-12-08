@@ -306,7 +306,7 @@ export default function DailyYieldCard() {
         // --------------------------------------------------
 
         doc.setFontSize(18);
-        doc.text("THOMSON CASA", 14, 18);
+        doc.text("Thomson", 14, 18);
 
         doc.setFontSize(13);
         doc.text(reportTitle, 14, 28);
@@ -631,7 +631,7 @@ export default function DailyYieldCard() {
     // --------------------------------------------------
 
     const summaryRows = [
-      ["THOMSON CASA"],
+      ["Thomson"],
       [
         isMonthly
           ? "Monthly Production Report"

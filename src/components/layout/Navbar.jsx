@@ -40,7 +40,7 @@ function Navbar({ setSidebarOpen }) {
 
         {/* Avatar */}
         <div className="w-12 h-12 rounded-full bg-[#4B5EAA] text-white flex items-center justify-center font-semibold text-lg cursor-pointer shadow-sm">
-          A
+          AD
         </div>
       </div>
     </header>

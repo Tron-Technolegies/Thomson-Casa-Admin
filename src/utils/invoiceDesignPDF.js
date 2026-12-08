@@ -175,7 +175,7 @@ export const shareDesignedInvoicePDF = async (
     try {
       await navigator.share({
         files: [file],
-        title: `Thomson Casa ${filename}`,
+        title: `Thomson ${filename}`,
         text: `Invoice ${getInvoiceNumber(invoice)}`,
       });
 
