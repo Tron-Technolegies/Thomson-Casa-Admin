@@ -1,678 +1,1053 @@
 
-import { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { IoClose } from "react-icons/io5";
 import {
   FiDownload,
+  FiPrinter,
   FiShare2,
-  FiChevronUp,
-  FiChevronDown,
+  FiRefreshCw,
 } from "react-icons/fi";
+
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { api } from "../../services/api";
 
-export default function CustomerPreviewModal({ isOpen, onClose, customer }) {
-  const [isPurchaseOpen, setIsPurchaseOpen] = useState(true);
-  const [isTransactionOpen, setIsTransactionOpen] = useState(true);
-  const [detailedCustomer, setDetailedCustomer] = useState(null);
-  const [loading, setLoading] = useState(false);
+// ==================================================
+// HELPERS
+// ==================================================
+
+const localToday = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
+
+const money = (value) =>
+  Number(value || 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+const qtyFormat = (value) =>
+  value === null || value === undefined
+    ? "—"
+    : Number(value).toFixed(3);
+
+const dateFormat = (value) => {
+  if (!value) return "—";
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
+};
+
+const balanceText = (amount, side) =>
+  `${money(amount)} ${side === "-" ? "" : side || ""}`.trim();
+
+const zeroLedger = {
+  opening_balance: "0.00",
+  opening_balance_side: "-",
+  transactions: [],
+  summary: {
+    total_quantity_kg: "0.000",
+    total_debit: "0.00",
+    total_credit: "0.00",
+    closing_balance: "0.00",
+    closing_balance_side: "-",
+    transaction_count: 0,
+  },
+};
+
+function MetricCard({ label, value, percentage = false }) {
+  return (
+    <div className="rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+        {label}
+      </p>
+
+      <p className="mt-2 text-lg font-bold text-gray-900 sm:text-xl">
+        {value === undefined || value === null
+          ? "—"
+          : percentage
+          ? `${Number(value).toFixed(2)}%`
+          : `₹${money(value)}`}
+      </p>
+    </div>
+  );
+}
+
+export default function CustomerPreviewModal({
+  isOpen,
+  onClose,
+  customer,
+}) {
+  const [detailedCustomer, setDetailedCustomer] =
+    useState(null);
+
+  const [loadingCustomer, setLoadingCustomer] =
+    useState(false);
+
+  const [ledger, setLedger] = useState(zeroLedger);
+  const [loadingLedger, setLoadingLedger] = useState(false);
+  const [ledgerError, setLedgerError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [dateMode, setDateMode] = useState("range");
+  const [singleDate, setSingleDate] = useState(localToday);
+  const [fromDate, setFromDate] = useState(
+    `${new Date().getFullYear()}-01-01`
+  );
+  const [toDate, setToDate] = useState(localToday);
+
+  // ==================================================
+  // SELECTED DATES
+  // ==================================================
+
+  const dates = useMemo(() => {
+    if (dateMode === "single") {
+      return { from: singleDate, to: singleDate };
+    }
+
+    return { from: fromDate, to: toDate };
+  }, [dateMode, singleDate, fromDate, toDate]);
+
+  const validDates = Boolean(
+    dates.from &&
+    dates.to &&
+    dates.from <= dates.to
+  );
+
+  const dateRangeDays = validDates
+    ? (Date.parse(`${dates.to}T00:00:00Z`) -
+        Date.parse(`${dates.from}T00:00:00Z`)) /
+      86400000
+    : 0;
+
+  const rangeTooLong = dateRangeDays > 366;
+
+  // ==================================================
+  // FETCH CUSTOMER INFORMATION
+  // ==================================================
 
   useEffect(() => {
-    if (isOpen && customer?.id) {
-      const fetchCustomer = async () => {
-        setLoading(true);
-
-        try {
-          const res = await api.get(`/admin/customers/${customer.id}/`);
-
-          if (res.success) {
-            setDetailedCustomer(res.customer);
-          }
-        } catch (err) {
-          console.error(err);
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      fetchCustomer();
+    if (!isOpen || !customer?.id) {
+      setDetailedCustomer(null);
+      return;
     }
-  }, [isOpen, customer]);
+
+    let active = true;
+
+    async function loadCustomer() {
+      setLoadingCustomer(true);
+
+      try {
+        const [detailsRes, accountsRes] =
+          await Promise.all([
+            api.get(`/admin/customers/${customer.id}/`),
+            api.get("/accounts/customers/"),
+          ]);
+
+        if (!active) return;
+
+        const details =
+          detailsRes?.data?.customer ??
+          detailsRes?.customer ??
+          detailsRes?.data ??
+          detailsRes;
+
+        const accountsData =
+          accountsRes?.data ?? accountsRes;
+
+        const matching = (
+          accountsData?.customers || []
+        ).find(
+          (item) =>
+            String(item.id) === String(customer.id)
+        );
+
+        setDetailedCustomer({
+          ...customer,
+          ...(details || {}),
+          ...(matching || {}),
+        });
+      } catch (error) {
+        console.error("Customer fetch error:", error);
+
+        if (active) {
+          setDetailedCustomer(customer);
+        }
+      } finally {
+        if (active) setLoadingCustomer(false);
+      }
+    }
+
+    loadCustomer();
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, customer?.id]);
+
+  // ==================================================
+  // FETCH CUSTOMER LEDGER
+  // ==================================================
+
+  useEffect(() => {
+    if (!isOpen || !customer?.id) return;
+
+    if (!validDates || rangeTooLong) {
+      setLedger(zeroLedger);
+      setLedgerError("");
+      setLoadingLedger(false);
+      return;
+    }
+
+    let active = true;
+
+    async function loadLedger() {
+      setLoadingLedger(true);
+      setLedgerError("");
+      setLedger(zeroLedger);
+
+      try {
+        const params = new URLSearchParams({
+          from_date: dates.from,
+          to_date: dates.to,
+        });
+
+        const response = await api.get(
+          `/accounts/customers/${customer.id}/ledger/?${params.toString()}`,
+          false
+        );
+
+        if (!active) return;
+
+        const result = response?.data ?? response;
+
+        if (
+          !result?.success ||
+          !Array.isArray(result.transactions)
+        ) {
+          throw new Error(
+            "Unable to load customer ledger."
+          );
+        }
+
+        setLedger(result);
+      } catch (error) {
+        if (!active) return;
+
+        console.error("Ledger fetch error:", error);
+
+        setLedgerError(
+          "Unable to load Customer Ledger. Check the backend API and date range."
+        );
+      } finally {
+        if (active) setLoadingLedger(false);
+      }
+    }
+
+    loadLedger();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    isOpen,
+    customer?.id,
+    dates.from,
+    dates.to,
+    validDates,
+    rangeTooLong,
+    refreshKey,
+  ]);
 
   if (!isOpen || !customer) return null;
 
   const displayCustomer = detailedCustomer || customer;
-  const purchaseHistory = displayCustomer.purchase_history || [];
-  const transactionHistory = displayCustomer.transaction_history || [];
 
-  const totalPurchaseAmount = purchaseHistory.reduce(
-    (sum, p) =>
-      sum + parseFloat(p.amount.replace(/[^0-9.-]+/g, "")),
-    0
+  const score = Number(
+    displayCustomer.performance_score ?? 0
   );
 
-  const handlePrint = () => {
-    setIsPurchaseOpen(true);
-    setIsTransactionOpen(true);
+  const performanceCategory =
+    displayCustomer.performance_category ||
+    (score >= 85
+      ? "Excellent"
+      : score >= 70
+      ? "Good"
+      : score >= 55
+      ? "Watch Carefully"
+      : score >= 40
+      ? "Reduce Credit"
+      : "High Risk");
 
-    setTimeout(() => {
-      window.print();
-    }, 100);
+  const scoreColor =
+    score >= 85
+      ? "bg-green-50 text-green-700 border-green-200"
+      : score >= 70
+      ? "bg-blue-50 text-blue-700 border-blue-200"
+      : score >= 55
+      ? "bg-yellow-50 text-yellow-700 border-yellow-200"
+      : "bg-red-50 text-red-700 border-red-200";
+
+  const metrics = [
+    {
+      label: "Recent Purchases (30 days)",
+      value: displayCustomer.recent_purchases,
+    },
+    {
+      label: "Payment Performance",
+      value: displayCustomer.payment_performance,
+      percentage: true,
+    },
+    {
+      label: "Outstanding Balance",
+      value: displayCustomer.outstanding_balance,
+    },
+    {
+      label: "Total Advances",
+      value: displayCustomer.total_advances,
+    },
+    {
+      label: "Advance Used",
+      value: displayCustomer.total_advance_used,
+    },
+    {
+      label: "Advance Balance",
+      value: displayCustomer.advance_balance,
+    },
+  ];
+
+  const summary = ledger.summary || zeroLedger.summary;
+  const transactions = ledger.transactions || [];
+
+  const canExport =
+    !loadingLedger &&
+    !ledgerError &&
+    validDates &&
+    !rangeTooLong;
+
+  // ==================================================
+  // PDF EXPORT — CUSTOMER LEDGER
+  // ==================================================
+
+  const handleDownloadPDF = () => {
+    if (!canExport) return;
+
+    const doc = new jsPDF({
+      orientation: "landscape",
+      unit: "mm",
+      format: "a4",
+    });
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(13);
+    doc.text("THOMSON PARTY ACCOUNTS", 14, 16);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+
+    doc.text(
+      `Customer Ledger: ${dateFormat(dates.from)} to ${dateFormat(dates.to)}`,
+      14,
+      23
+    );
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+
+    const pdfCustomerName =
+      displayCustomer.customer_name || "Customer";
+
+    doc.text(pdfCustomerName, 14, 33);
+
+    const rows = [
+      [
+        dateFormat(dates.from),
+        "",
+        "Opening Balance",
+        "",
+        "",
+        "",
+        "",
+        balanceText(
+          ledger.opening_balance,
+          ledger.opening_balance_side
+        ),
+      ],
+    ];
+
+    transactions.forEach((row) => {
+      rows.push([
+        dateFormat(row.date),
+        row.particulars || "",
+        row.quantity_kg !== null
+          ? qtyFormat(row.quantity_kg)
+          : "",
+        row.rate_per_kg !== null
+          ? money(row.rate_per_kg)
+          : "",
+        Number(row.debit) !== 0
+          ? money(row.debit)
+          : "",
+        Number(row.credit) !== 0
+          ? money(row.credit)
+          : "",
+        balanceText(
+          row.balance,
+          row.balance_side
+        ),
+      ]);
+    });
+
+    rows.push(
+      [
+        "",
+        "",
+        "Transactions Total",
+        qtyFormat(summary.total_quantity_kg),
+        "",
+        money(summary.total_debit),
+        money(summary.total_credit),
+        "",
+      ],
+      [
+        "",
+        "",
+        "Closing Balance",
+        "",
+        "",
+        "",
+        "",
+        balanceText(
+          summary.closing_balance,
+          summary.closing_balance_side
+        ),
+      ]
+    );
+
+    autoTable(doc, {
+      startY: 38,
+
+      head: [[
+        "Date",
+        "Particulars",
+        "Qty (kg)",
+        "Rate/kg",
+        "Debit",
+        "Credit",
+        "Balance",
+      ]],
+
+      body: rows,
+      theme: "plain",
+
+      styles: {
+        font: "helvetica",
+        fontSize: 8,
+        cellPadding: 2.5,
+        lineColor: [180, 180, 180],
+        lineWidth: 0.12,
+      },
+
+      headStyles: {
+        textColor: [20, 20, 20],
+        fontStyle: "bold",
+        fillColor: [245, 245, 245],
+      },
+
+      columnStyles: {
+        0: { cellWidth: 27 },
+        1: { cellWidth: "auto" },
+        2: { cellWidth: 26, halign: "right" },
+        3: { cellWidth: 25, halign: "right" },
+        4: { cellWidth: 32, halign: "right" },
+        5: { cellWidth: 32, halign: "right" },
+        6: { cellWidth: 34, halign: "right" },
+      },
+
+      margin: {
+        left: 14,
+        right: 14,
+        bottom: 16,
+      },
+
+      didParseCell: (data) => {
+        if (data.section !== "body") return;
+
+        const index = data.row.index;
+
+        // Opening balance
+        if (index === 0) {
+          data.cell.styles.fillColor = [
+            245, 247, 250
+          ];
+          data.cell.styles.fontStyle = "bold";
+        }
+
+        // Transaction totals and closing balance
+        if (index >= rows.length - 2) {
+          data.cell.styles.fontStyle = "bold";
+          data.cell.styles.fillColor = [
+            225, 237, 255
+          ];
+        }
+
+        // Credit values highlighted
+        if (
+          index > 0 &&
+          index < rows.length - 2 &&
+          data.column.index === 6
+        ) {
+          data.cell.styles.textColor = [
+            20, 125, 65
+          ];
+        }
+      },
+    });
+
+    const pageCount =
+      doc.internal.getNumberOfPages();
+
+    for (let page = 1; page <= pageCount; page++) {
+      doc.setPage(page);
+      doc.setFontSize(9);
+      doc.setTextColor(110);
+
+      doc.text(
+        `Page ${page} of ${pageCount}`,
+        doc.internal.pageSize.getWidth() - 14,
+        doc.internal.pageSize.getHeight() - 8,
+        { align: "right" }
+      );
+    }
+
+    doc.save(
+      `Customer_Ledger_${customer.id}_${dates.from}_to_${dates.to}.pdf`
+    );
   };
+
+  // ==================================================
+  // PRINT
+  // ==================================================
+
+  const handlePrint = () => {
+    if (!canExport) return;
+    window.print();
+  };
+
+  // ==================================================
+  // SHARE
+  // ==================================================
 
   const handleShare = async () => {
-    const text = `Customer Details:
-Name: ${displayCustomer.customer_name || "N/A"}
-Company: ${displayCustomer.company_name || "N/A"}
-Phone: ${displayCustomer.phone || "N/A"}
-Address: ${displayCustomer.address || "N/A"}
-Score: ${displayCustomer.performance_score || 0} / 100`;
+    if (!canExport) return;
 
-    if (navigator.share) {
-      try {
+    const text = [
+      "THOMSON PARTY ACCOUNTS",
+      `Customer: ${displayCustomer.customer_name}`,
+      `Period: ${dates.from} to ${dates.to}`,
+      `Opening: Rs. ${balanceText(
+        ledger.opening_balance,
+        ledger.opening_balance_side
+      )}`,
+      `Total Debit: Rs. ${money(summary.total_debit)}`,
+      `Total Credit: Rs. ${money(summary.total_credit)}`,
+      `Closing: Rs. ${balanceText(
+        summary.closing_balance,
+        summary.closing_balance_side
+      )}`,
+    ].join("\n");
+
+    try {
+      if (navigator.share) {
         await navigator.share({
-          title: "Customer Details",
-          text: text,
+          title: "Customer Ledger",
+          text,
         });
-      } catch (err) {
-        console.error("Error sharing", err);
+      } else {
+        await navigator.clipboard.writeText(text);
+        alert("Customer ledger summary copied!");
       }
-    } else {
-      navigator.clipboard.writeText(text);
-      alert("Customer details copied to clipboard!");
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        console.error("Share error:", error);
+      }
     }
   };
 
-  const getPerformanceColor = (category) => {
-    switch (category) {
-      case "Excellent":
-        return "bg-green-100 text-green-700";
-      case "Good":
-        return "bg-blue-100 text-blue-700";
-      case "Watch Carefully":
-        return "bg-yellow-100 text-yellow-700";
-      case "Reduce Credit":
-        return "bg-orange-100 text-orange-700";
-      default:
-        return "bg-red-100 text-red-700";
-    }
-  };
-
-  const getScoreColor = (score) => {
-    if (score >= 80) return "bg-green-50 text-green-700 border-green-200";
-    if (score >= 50) return "bg-yellow-50 text-yellow-700 border-yellow-200";
-    return "bg-red-50 text-red-700 border-red-200";
-  };
-
-  const getPurchaseStatusColor = (status) => {
-    if (status === "Pending" || status === "Unpaid") {
-      return "bg-orange-100 text-orange-600";
-    }
-
-    if (status === "Partial") {
-      return "bg-yellow-100 text-yellow-700";
-    }
-
-    return "bg-green-100 text-green-700";
-  };
-
-  const getTransactionTypeColor = (type) => {
-    if (type === "Invoice Raised") {
-      return "text-blue-600 border border-blue-200 bg-blue-50";
-    }
-
-    if (type === "Advance Payment") {
-      return "text-purple-600 border border-purple-200 bg-purple-50";
-    }
-
-    if (type === "Payment Received") {
-      return "text-green-600 border border-green-200 bg-green-50";
-    }
-
-    return "text-gray-600 border border-gray-200 bg-gray-50";
-  };
+  // ==================================================
+  // LEDGER UI
+  // ==================================================
 
   return (
     <>
       <style>
         {`
           @media print {
+            @page {
+              size: A4 landscape;
+              margin: 12mm;
+            }
+
             body * {
-              visibility: hidden;
+              visibility: hidden !important;
             }
 
-            #printable-modal,
-            #printable-modal * {
-              visibility: visible;
+            #customer-ledger-print,
+            #customer-ledger-print * {
+              visibility: visible !important;
             }
 
-            #printable-modal {
-              position: absolute;
-              left: 0;
-              top: 0;
-              width: 100%;
-              height: auto;
+            #customer-ledger-print {
+              position: absolute !important;
+              left: 0 !important;
+              top: 0 !important;
+              width: 100% !important;
               max-height: none !important;
               overflow: visible !important;
               box-shadow: none !important;
-              padding: 0 !important;
-              margin: 0 !important;
-              border-radius: 0 !important;
+              border: none !important;
             }
 
-            .no-print {
+            .ledger-no-print {
               display: none !important;
             }
 
-            .desktop-history {
-              display: block !important;
+            .ledger-scroll {
               overflow: visible !important;
             }
 
-            .mobile-history {
-              display: none !important;
+            .ledger-table {
+              min-width: 100% !important;
+              font-size: 10px !important;
             }
 
-            .history-section {
+            thead {
+              display: table-header-group;
+            }
+
+            tr {
               break-inside: avoid;
-            }
-
-            table {
-              width: 100% !important;
             }
           }
         `}
       </style>
 
-      {/* Modal Backdrop */}
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm overflow-y-auto p-2 sm:p-4">
-
-        {/* Modal Container */}
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-2 backdrop-blur-sm sm:p-4">
         <div
-          id="printable-modal"
-          className="relative my-auto w-full max-w-5xl max-h-[95vh] overflow-y-auto rounded-2xl sm:rounded-3xl bg-white shadow-2xl"
+          id="customer-ledger-print"
+          className="relative max-h-[94vh] w-full max-w-6xl overflow-y-auto rounded-2xl bg-white shadow-2xl sm:rounded-3xl"
         >
-
           {/* Header */}
-          <div className="sticky top-0 z-20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-gray-100 bg-white px-4 py-4 sm:px-6 md:px-8 md:py-5">
-
-            <h2 className="text-xl sm:text-2xl md:text-3xl font-bold text-gray-900">
+          <div className="ledger-no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-4 sm:px-7">
+            <h2 className="text-xl font-bold text-gray-900 sm:text-2xl">
               Customer Details
             </h2>
 
-            <div className="flex flex-wrap items-center gap-2 no-print">
-
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={handlePrint}
-                className="flex items-center gap-2 rounded-lg sm:rounded-xl border border-gray-200 px-3 py-2 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-50 transition"
+                type="button"
+                onClick={handleDownloadPDF}
+                disabled={!canExport}
+                className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-40"
               >
-                <FiDownload size={16} />
-                PDF / Print
+                <FiDownload />
+                PDF
               </button>
 
               <button
-                onClick={handleShare}
-                className="flex items-center gap-2 rounded-lg sm:rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs sm:text-sm font-medium text-green-700 hover:bg-green-100 transition"
+                type="button"
+                onClick={handlePrint}
+                disabled={!canExport}
+                className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-40"
               >
-                <FiShare2 size={16} />
+                <FiPrinter />
+                Print
+              </button>
+
+              <button
+                type="button"
+                onClick={handleShare}
+                disabled={!canExport}
+                className="flex items-center gap-2 rounded-lg bg-green-50 px-3 py-2 text-sm font-medium text-green-700 hover:bg-green-100 disabled:opacity-40"
+              >
+                <FiShare2 />
                 Share
               </button>
 
               <button
+                type="button"
                 onClick={onClose}
-                className="ml-auto sm:ml-0 rounded-full p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition"
-                aria-label="Close modal"
+                aria-label="Close customer details"
+                className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
               >
-                <IoClose size={22} />
+                <IoClose size={24} />
               </button>
-
             </div>
           </div>
 
-          {/* Modal Content */}
-          <div className="p-3 sm:p-5 md:p-8 space-y-5 sm:space-y-6">
+          <div className="space-y-6 p-4 sm:p-7">
 
-            {loading ? (
-              <div className="text-center py-10 text-gray-500 font-medium">
-                Loading details...
-              </div>
-            ) : (
-              <>
-
-                {/* Customer Information */}
-                <div className="bg-[#F8F9FB] rounded-xl sm:rounded-2xl p-4 sm:p-6">
-
-                  <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-
-                    <div className="min-w-0 flex-1">
-
-                      <h3 className="text-lg sm:text-xl font-bold text-gray-900 break-words">
+            {/* Existing customer information */}
+            <div className="ledger-no-print rounded-2xl bg-[#F8F9FB] p-5 sm:p-6">
+              {loadingCustomer ? (
+                <p className="text-sm text-gray-500">
+                  Loading customer information...
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-bold text-gray-900">
                         {displayCustomer.customer_name || "N/A"}
                       </h3>
 
-                      <p className="text-gray-600 text-sm mt-2 break-words">
-                        {displayCustomer.company_name || "N/A"},{" "}
+                      <p className="mt-1 text-sm text-gray-600">
+                        {displayCustomer.company_name || "N/A"}
+                      </p>
+
+                      <p className="text-sm text-gray-600">
                         {displayCustomer.address || "No Address"}
                       </p>
 
-                      <p className="text-gray-600 text-sm mt-2 break-words">
-                        {displayCustomer.phone || "N/A"} |{" "}
+                      <p className="mt-1 text-sm text-gray-600">
+                        {displayCustomer.phone || "N/A"}
+                        {" | "}
                         {displayCustomer.email || "N/A"}
                       </p>
 
-                      <p className="text-gray-600 text-sm mt-2">
+                      <p className="text-sm text-gray-600">
                         GST: {displayCustomer.gst_number || "N/A"}
                       </p>
-
-                      <span
-                        className={`inline-block mt-3 px-3 py-1 rounded-full text-xs font-semibold ${getPerformanceColor(
-                          displayCustomer.performance_category
-                        )}`}
-                      >
-                        {displayCustomer.performance_category || "High Risk"}
-                      </span>
-
                     </div>
 
-                    {/* Performance Score */}
-                    <div className="flex flex-col items-start md:items-end shrink-0">
-
-                      <span className="text-xs font-semibold text-gray-500 uppercase mb-2">
+                    <div className="text-left sm:text-right">
+                      <p className="text-xs font-semibold uppercase text-gray-500">
                         Performance Score
-                      </span>
+                      </p>
 
                       <div
-                        className={`px-4 py-2 rounded-xl text-lg font-bold border ${getScoreColor(
-                          displayCustomer.performance_score
-                        )}`}
+                        className={`mt-2 inline-flex rounded-lg border px-4 py-2 font-bold ${scoreColor}`}
                       >
-                        {displayCustomer.performance_score ?? 0}
-                        <span className="text-xs opacity-70"> / 100</span>
+                        {score}/100
                       </div>
 
+                      <p className="mt-2 text-xs font-semibold text-gray-600">
+                        {performanceCategory}
+                      </p>
                     </div>
-
                   </div>
+                </>
+              )}
+            </div>
+
+            {/* Existing financial overview */}
+            <div className="ledger-no-print grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {metrics.map((metric) => (
+                <MetricCard
+                  key={metric.label}
+                  {...metric}
+                />
+              ))}
+            </div>
+
+            {/* Ledger */}
+            <div className="overflow-hidden rounded-2xl border border-gray-200">
+
+              <div className="ledger-no-print space-y-4 border-b border-gray-200 bg-[#F8F9FB] p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-900">
+                      Customer Ledger
+                    </h3>
+
+                    <p className="mt-1 text-xs text-gray-500">
+                      Debit, Credit and Running Balance
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefreshKey((value) => value + 1)
+                    }
+                    className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <FiRefreshCw />
+                    Refresh
+                  </button>
                 </div>
 
-                {/* Purchase History */}
-                <div className="history-section border border-gray-200 rounded-xl sm:rounded-2xl overflow-hidden">
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    ["single", "Single Date"],
+                    ["range", "Date Range"],
+                  ].map(([value, label]) => (
+                    <button
+                      type="button"
+                      key={value}
+                      onClick={() => setDateMode(value)}
+                      className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                        dateMode === value
+                          ? "bg-[#4B5EAA] text-white"
+                          : "bg-white text-gray-600"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
 
-                  <div
-                    className="flex justify-between items-center gap-3 bg-[#F8F9FB] px-4 sm:px-6 py-4 cursor-pointer select-none"
-                    onClick={() => setIsPurchaseOpen(!isPurchaseOpen)}
-                  >
-                    <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                {dateMode === "single" ? (
+                  <div className="max-w-xs">
+                    <label className="mb-1 block text-xs font-semibold text-gray-600">
+                      Select Date
+                    </label>
 
-                      <h4 className="font-semibold text-gray-900 text-sm sm:text-base">
-                        Purchase History
-                      </h4>
+                    <input
+                      type="date"
+                      value={singleDate}
+                      onChange={(e) =>
+                        setSingleDate(e.target.value)
+                      }
+                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-gray-600">
+                        From Date
+                      </label>
 
-                      <span className="bg-blue-100 text-blue-700 text-xs font-semibold px-2 py-1 rounded-full whitespace-nowrap">
-                        {purchaseHistory.length} orders
-                      </span>
-
+                      <input
+                        type="date"
+                        value={fromDate}
+                        max={toDate || undefined}
+                        onChange={(e) =>
+                          setFromDate(e.target.value)
+                        }
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm"
+                      />
                     </div>
 
-                    {isPurchaseOpen ? (
-                      <FiChevronUp className="text-gray-500 shrink-0" />
-                    ) : (
-                      <FiChevronDown className="text-gray-500 shrink-0" />
-                    )}
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-gray-600">
+                        To Date
+                      </label>
 
+                      <input
+                        type="date"
+                        value={toDate}
+                        min={fromDate || undefined}
+                        onChange={(e) =>
+                          setToDate(e.target.value)
+                        }
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm"
+                      />
+                    </div>
                   </div>
+                )}
 
-                  {isPurchaseOpen && (
-                    <>
+                {!validDates && (
+                  <p className="text-sm text-red-600">
+                    Select a valid date range.
+                  </p>
+                )}
 
-                      {/* Desktop Purchase Table */}
-                      <div className="desktop-history hidden md:block overflow-x-auto">
-                        <table className="w-full min-w-[750px] text-left text-sm text-gray-600">
+                {rangeTooLong && (
+                  <p className="text-sm text-red-600">
+                    Maximum date range is 366 days.
+                  </p>
+                )}
+              </div>
 
-                          <thead className="text-xs uppercase text-gray-400 font-semibold border-y border-gray-100">
-                            <tr>
-                              <th className="px-5 py-3">INVOICE</th>
-                              <th className="px-5 py-3">DATE</th>
-                              <th className="px-5 py-3">ITEM</th>
-                              <th className="px-5 py-3">WEIGHT</th>
-                              <th className="px-5 py-3 text-right">AMOUNT</th>
-                              <th className="px-5 py-3 text-center">STATUS</th>
-                            </tr>
-                          </thead>
+              {/* Printed ledger heading */}
+              <div className="px-4 pb-3 pt-5 sm:px-6">
+                <h3 className="text-sm font-bold text-gray-900">
+                  THOMSON PARTY ACCOUNTS
+                </h3>
 
-                          <tbody className="divide-y divide-gray-100">
+                <p className="mt-1 text-xs text-gray-600">
+                  Ledger for the period{" "}
+                  {dateFormat(dates.from)} to{" "}
+                  {dateFormat(dates.to)}
+                </p>
 
-                            {purchaseHistory.length === 0 ? (
-                              <tr>
-                                <td colSpan="6" className="px-6 py-6 text-center text-gray-500">
-                                  No purchase history.
-                                </td>
-                              </tr>
-                            ) : (
-                              purchaseHistory.map((row, i) => (
-                                <tr key={i} className="hover:bg-gray-50">
+                <p className="mt-3 text-sm font-bold text-gray-900 underline">
+                  {displayCustomer.customer_name}
+                </p>
+              </div>
 
-                                  <td className="px-5 py-4 font-medium text-[#4B5EAA]">
-                                    {row.invoice}
-                                  </td>
+              {loadingLedger ? (
+                <div className="px-4 py-12 text-center text-gray-500">
+                  Loading customer ledger...
+                </div>
+              ) : ledgerError ? (
+                <div
+                  role="alert"
+                  className="px-4 py-12 text-center text-red-600"
+                >
+                  {ledgerError}
+                </div>
+              ) : (
+                <div className="ledger-scroll overflow-x-auto">
+                  <table className="ledger-table w-full min-w-[1050px] border-collapse text-left text-xs sm:text-sm">
+                    <thead className="border-y-2 border-gray-300 bg-gray-50 text-xs font-bold text-gray-600">
+                      <tr>
+                        <th className="px-3 py-3">Date</th>
+                        <th className="px-3 py-3">Particulars</th>
+                        <th className="px-3 py-3 text-right">Qty (kg)</th>
+                        <th className="px-3 py-3 text-right">Rate/kg</th>
+                        <th className="px-3 py-3 text-right">Debit</th>
+                        <th className="px-3 py-3 text-right">Credit</th>
+                        <th className="px-3 py-3 text-right">Balance</th>
+                      </tr>
+                    </thead>
 
-                                  <td className="px-5 py-4 whitespace-nowrap">
-                                    {row.date}
-                                  </td>
-
-                                  <td className="px-5 py-4">
-                                    {row.item}
-                                  </td>
-
-                                  <td className="px-5 py-4 whitespace-nowrap">
-                                    {row.weight}
-                                  </td>
-
-                                  <td className="px-5 py-4 text-right font-semibold text-gray-900 whitespace-nowrap">
-                                    {row.amount}
-                                  </td>
-
-                                  <td className="px-5 py-4 text-center">
-                                    <span
-                                      className={`px-2 py-1 rounded text-xs font-semibold ${getPurchaseStatusColor(
-                                        row.status
-                                      )}`}
-                                    >
-                                      {row.status}
-                                    </span>
-                                  </td>
-
-                                </tr>
-                              ))
-                            )}
-
-                          </tbody>
-
-                          {purchaseHistory.length > 0 && (
-                            <tfoot className="bg-gray-50 border-t border-gray-200">
-                              <tr>
-                                <td colSpan={4} className="px-5 py-4 text-gray-500 font-medium">
-                                  Total ({purchaseHistory.length} purchases)
-                                </td>
-
-                                <td className="px-5 py-4 text-right font-bold text-gray-900">
-                                  ₹{totalPurchaseAmount.toLocaleString()}
-                                </td>
-
-                                <td></td>
-                              </tr>
-                            </tfoot>
+                    <tbody className="divide-y divide-gray-100">
+                      {/* Opening balance */}
+                      <tr className="bg-gray-50 font-semibold">
+                        <td className="px-3 py-3">
+                          {dateFormat(dates.from)}
+                        </td>
+                        <td />
+                        <td className="px-3 py-3">
+                          Opening Balance
+                        </td>
+                        <td />
+                        <td />
+                        <td />
+                        <td />
+                        <td className="px-3 py-3 text-right">
+                          {balanceText(
+                            ledger.opening_balance,
+                            ledger.opening_balance_side
                           )}
+                        </td>
+                      </tr>
 
-                        </table>
-                      </div>
+                      {transactions.map((row, index) => (
+                        <tr
+                          key={row.id || index}
+                          className="hover:bg-gray-50"
+                        >
+                          <td className="whitespace-nowrap px-3 py-3">
+                            {dateFormat(row.date)}
+                          </td>
 
-                      {/* Mobile Purchase Cards */}
-                      <div className="mobile-history md:hidden p-3 space-y-3">
+                          <td className="px-3 py-3 font-medium">
+                            {row.particulars}
+                          </td>
 
-                        {purchaseHistory.length === 0 ? (
-                          <p className="text-center text-sm text-gray-500 py-5">
-                            No purchase history.
-                          </p>
-                        ) : (
-                          purchaseHistory.map((row, i) => (
-                            <div
-                              key={i}
-                              className="border border-gray-200 rounded-xl p-3 sm:p-4 bg-white"
-                            >
+                          <td className="px-3 py-3 text-right">
+                            {row.quantity_kg !== null
+                              ? qtyFormat(row.quantity_kg)
+                              : "—"}
+                          </td>
 
-                              <div className="flex justify-between items-start gap-2">
+                          <td className="px-3 py-3 text-right">
+                            {row.rate_per_kg !== null
+                              ? money(row.rate_per_kg)
+                              : "—"}
+                          </td>
 
-                                <div className="min-w-0">
-                                  <p className="text-xs text-gray-400">
-                                    Invoice
-                                  </p>
+                          <td className="px-3 py-3 text-right font-semibold text-gray-900">
+                            {Number(row.debit)
+                              ? `₹${money(row.debit)}`
+                              : "—"}
+                          </td>
 
-                                  <p className="font-semibold text-[#4B5EAA] text-sm break-words">
-                                    {row.invoice}
-                                  </p>
-                                </div>
+                          <td className="px-3 py-3 text-right font-semibold text-green-700">
+                            {Number(row.credit)
+                              ? `₹${money(row.credit)}`
+                              : "—"}
+                          </td>
 
-                                <span
-                                  className={`shrink-0 px-2 py-1 rounded text-xs font-semibold ${getPurchaseStatusColor(
-                                    row.status
-                                  )}`}
-                                >
-                                  {row.status}
-                                </span>
-
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-3 mt-4">
-
-                                <div>
-                                  <p className="text-xs text-gray-400">Date</p>
-                                  <p className="text-sm text-gray-700 mt-1">
-                                    {row.date}
-                                  </p>
-                                </div>
-
-                                <div>
-                                  <p className="text-xs text-gray-400">Weight</p>
-                                  <p className="text-sm text-gray-700 mt-1">
-                                    {row.weight}
-                                  </p>
-                                </div>
-
-                                <div>
-                                  <p className="text-xs text-gray-400">Item</p>
-                                  <p className="text-sm text-gray-700 mt-1 break-words">
-                                    {row.item}
-                                  </p>
-                                </div>
-
-                                <div>
-                                  <p className="text-xs text-gray-400">Amount</p>
-                                  <p className="text-sm font-bold text-gray-900 mt-1">
-                                    {row.amount}
-                                  </p>
-                                </div>
-
-                              </div>
-                            </div>
-                          ))
-                        )}
-
-                        {purchaseHistory.length > 0 && (
-                          <div className="bg-gray-50 rounded-xl p-4 flex justify-between items-center gap-2">
-                            <span className="text-sm text-gray-600 font-medium">
-                              Total ({purchaseHistory.length} purchases)
-                            </span>
-
-                            <span className="font-bold text-gray-900">
-                              ₹{totalPurchaseAmount.toLocaleString()}
-                            </span>
-                          </div>
-                        )}
-
-                      </div>
-
-                    </>
-                  )}
-
-                </div>
-
-                {/* Transaction History */}
-                <div className="history-section border border-gray-200 rounded-xl sm:rounded-2xl overflow-hidden">
-
-                  <div
-                    className="flex justify-between items-center gap-3 bg-[#F8F9FB] px-4 sm:px-6 py-4 cursor-pointer select-none"
-                    onClick={() => setIsTransactionOpen(!isTransactionOpen)}
-                  >
-                    <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-
-                      <h4 className="font-semibold text-gray-900 text-sm sm:text-base">
-                        Transaction History
-                      </h4>
-
-                      <span className="bg-purple-100 text-purple-700 text-xs font-semibold px-2 py-1 rounded-full whitespace-nowrap">
-                        {transactionHistory.length} entries
-                      </span>
-
-                    </div>
-
-                    {isTransactionOpen ? (
-                      <FiChevronUp className="text-gray-500 shrink-0" />
-                    ) : (
-                      <FiChevronDown className="text-gray-500 shrink-0" />
-                    )}
-
-                  </div>
-
-                  {isTransactionOpen && (
-                    <>
-
-                      {/* Desktop Transaction Table */}
-                      <div className="desktop-history hidden md:block overflow-x-auto">
-                        <table className="w-full min-w-[750px] text-left text-sm text-gray-600">
-
-                          <thead className="text-xs uppercase text-gray-400 font-semibold border-y border-gray-100">
-                            <tr>
-                              <th className="px-5 py-3">DATE</th>
-                              <th className="px-5 py-3">TYPE</th>
-                              <th className="px-5 py-3">REFERENCE</th>
-                              <th className="px-5 py-3">MODE</th>
-                              <th className="px-5 py-3 text-right">AMOUNT</th>
-                              <th className="px-5 py-3 text-right">BALANCE</th>
-                            </tr>
-                          </thead>
-
-                          <tbody className="divide-y divide-gray-100">
-
-                            {transactionHistory.length === 0 ? (
-                              <tr>
-                                <td colSpan="6" className="px-6 py-6 text-center text-gray-500">
-                                  No transaction history.
-                                </td>
-                              </tr>
-                            ) : (
-                              transactionHistory.map((row, i) => (
-                                <tr key={i} className="hover:bg-gray-50">
-
-                                  <td className="px-5 py-4 whitespace-nowrap">
-                                    {row.date}
-                                  </td>
-
-                                  <td className="px-5 py-4 whitespace-nowrap">
-                                    <span
-                                      className={`text-xs font-semibold rounded-full px-3 py-1 ${getTransactionTypeColor(
-                                        row.type
-                                      )}`}
-                                    >
-                                      {row.type}
-                                    </span>
-                                  </td>
-
-                                  <td className="px-5 py-4 font-medium text-[#4B5EAA] whitespace-nowrap">
-                                    {row.reference}
-                                  </td>
-
-                                  <td className="px-5 py-4">
-                                    {row.mode}
-                                  </td>
-
-                                  <td
-                                    className={`px-5 py-4 text-right font-semibold whitespace-nowrap ${row.amountColor}`}
-                                  >
-                                    {row.amount}
-                                  </td>
-
-                                  <td className="px-5 py-4 text-right font-medium text-gray-900 whitespace-nowrap">
-                                    {row.balance}
-                                  </td>
-
-                                </tr>
-                              ))
+                          <td className={`whitespace-nowrap px-3 py-3 text-right font-bold ${
+                            row.balance_side === "CR"
+                              ? "text-green-700"
+                              : "text-gray-900"
+                          }`}>
+                            ₹{balanceText(
+                              row.balance,
+                              row.balance_side
                             )}
+                          </td>
+                        </tr>
+                      ))}
 
-                          </tbody>
+                      {transactions.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className="px-4 py-6 text-center text-gray-500"
+                          >
+                            No transactions in selected period.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
 
-                        </table>
-                      </div>
+                    <tfoot className="border-t-2 border-gray-300 font-bold">
+                      <tr className="bg-gray-50">
+                        <td />
+                        <td />
+                        <td className="px-3 py-3">
+                          Transactions Total
+                        </td>
 
-                      {/* Mobile Transaction Cards */}
-                      <div className="mobile-history md:hidden p-3 space-y-3">
+                        <td className="px-3 py-3 text-right">
+                          {qtyFormat(
+                            summary.total_quantity_kg
+                          )}
+                        </td>
 
-                        {transactionHistory.length === 0 ? (
-                          <p className="text-center text-sm text-gray-500 py-5">
-                            No transaction history.
-                          </p>
-                        ) : (
-                          transactionHistory.map((row, i) => (
-                            <div
-                              key={i}
-                              className="border border-gray-200 rounded-xl p-3 sm:p-4 bg-white"
-                            >
+                        <td />
 
-                              <div className="flex flex-wrap items-center justify-between gap-2">
+                        <td className="px-3 py-3 text-right">
+                          ₹{money(summary.total_debit)}
+                        </td>
 
-                                <span
-                                  className={`text-xs font-semibold rounded-full px-3 py-1 ${getTransactionTypeColor(
-                                    row.type
-                                  )}`}
-                                >
-                                  {row.type}
-                                </span>
+                        <td className="px-3 py-3 text-right">
+                          ₹{money(summary.total_credit)}
+                        </td>
 
-                                <span className="text-xs text-gray-500">
-                                  {row.date}
-                                </span>
+                        <td />
+                      </tr>
 
-                              </div>
+                      <tr className="border-t border-gray-300 bg-blue-50 text-blue-900">
+                        <td />
+                        <td />
+                        <td className="px-3 py-4">
+                          Closing Balance
+                        </td>
+                        <td />
+                        <td />
+                        <td />
+                        <td />
 
-                              <div className="grid grid-cols-2 gap-3 mt-4">
-
-                                <div className="col-span-2 min-w-0">
-                                  <p className="text-xs text-gray-400">
-                                    Reference
-                                  </p>
-
-                                  <p className="text-sm font-medium text-[#4B5EAA] mt-1 break-words">
-                                    {row.reference}
-                                  </p>
-                                </div>
-
-                                <div>
-                                  <p className="text-xs text-gray-400">Mode</p>
-                                  <p className="text-sm text-gray-700 mt-1">
-                                    {row.mode}
-                                  </p>
-                                </div>
-
-                                <div>
-                                  <p className="text-xs text-gray-400">Amount</p>
-                                  <p
-                                    className={`text-sm font-semibold mt-1 break-words ${row.amountColor}`}
-                                  >
-                                    {row.amount}
-                                  </p>
-                                </div>
-
-                                <div className="col-span-2">
-                                  <p className="text-xs text-gray-400">Balance</p>
-                                  <p className="text-sm font-semibold text-gray-900 mt-1">
-                                    {row.balance}
-                                  </p>
-                                </div>
-
-                              </div>
-                            </div>
-                          ))
-                        )}
-
-                      </div>
-
-                    </>
-                  )}
-
+                        <td className="px-3 py-4 text-right">
+                          ₹{balanceText(
+                            summary.closing_balance,
+                            summary.closing_balance_side
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
                 </div>
+              )}
+            </div>
 
-              </>
-            )}
-
+            <p className="ledger-no-print text-xs text-gray-500">
+              Debit = Purchase amount. Credit = Payment
+              received or advance received. Running balance
+              updates after each transaction. Positive
+              balance is DR; negative balance is CR.
+            </p>
           </div>
         </div>
       </div>

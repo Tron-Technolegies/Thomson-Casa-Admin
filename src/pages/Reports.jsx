@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import {
   FiFileText,
   FiShoppingCart,
+  FiCreditCard,
 } from "react-icons/fi";
 
 import { MdOutlineAccountBalanceWallet } from "react-icons/md";
@@ -14,6 +15,7 @@ import SalesReports from "../components/reports/SalesReports";
 import BalanceAmountReport from "../components/reports/BalanceAmountReport";
 import AdvanceBalanceReport from "../components/reports/AdvanceBalanceReport";
 import InvoiceReport from "../components/reports/InvoiceReport";
+import ReceiptPaymentReport from "../components/reports/ReceiptPaymentReport";
 
 export default function Reports() {
   const [activeTab, setActiveTab] = useState(
@@ -38,6 +40,10 @@ export default function Reports() {
     {
       name: "Invoice Report",
       icon: <TbInvoice />,
+    },
+    {
+      name: "Receipt & Payment",
+      icon: <FiCreditCard />,
     },
   ];
 
@@ -120,6 +126,10 @@ export default function Reports() {
 
         {activeTab === "Invoice Report" && (
           <InvoiceReport period={period} />
+        )}
+
+        {activeTab === "Receipt & Payment" && (
+          <ReceiptPaymentReport />
         )}
       </div>
     </div>

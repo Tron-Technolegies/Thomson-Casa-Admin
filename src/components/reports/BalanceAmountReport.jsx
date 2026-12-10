@@ -342,7 +342,6 @@ export default function BalanceAmountReport({
   const handleDownloadPDF = () => {
     const headers = [
       "CUSTOMER NAME",
-      "PHONE",
       "INVOICES",
       "INVOICED",
       "PAID",
@@ -352,7 +351,6 @@ export default function BalanceAmountReport({
 
     const rows = sortedData.map((row) => [
       row.customer_name || "-",
-      row.phone_number || "-",
       String(row.invoice_count || 0),
       `Rs. ${money(row.total_invoiced)}`,
       `Rs. ${money(row.total_paid)}`,
@@ -668,9 +666,6 @@ export default function BalanceAmountReport({
                     <th className="px-5 py-4">
                       Customer Name
                     </th>
-                    <th className="px-5 py-4">
-                      Phone Number
-                    </th>
                     <th className="px-5 py-4 text-center">
                       Invoices
                     </th>
@@ -697,10 +692,6 @@ export default function BalanceAmountReport({
                     >
                       <td className="px-5 py-4 font-semibold text-gray-900">
                         {row.customer_name}
-                      </td>
-
-                      <td className="px-5 py-4">
-                        {row.phone_number || "-"}
                       </td>
 
                       <td className="px-5 py-4 text-center">
@@ -730,10 +721,7 @@ export default function BalanceAmountReport({
 
                 <tfoot>
                   <tr className="border-t-2 border-blue-200 bg-[#DCEBFF] font-bold text-blue-900">
-                    <td
-                      colSpan={2}
-                      className="px-5 py-4"
-                    >
+                    <td colSpan={1} className="px-5 py-4">
                       GRAND TOTAL
                     </td>
 
@@ -771,10 +759,6 @@ export default function BalanceAmountReport({
                       <h3 className="break-words font-bold text-gray-900">
                         {row.customer_name}
                       </h3>
-
-                      <p className="mt-1 text-sm text-gray-500">
-                        {row.phone_number || "-"}
-                      </p>
                     </div>
 
                     <StatusBadge
