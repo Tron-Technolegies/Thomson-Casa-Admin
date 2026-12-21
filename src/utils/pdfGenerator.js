@@ -172,86 +172,119 @@ export const exportTableToPDF = (
         }
       : {}),
 
-    didParseCell: (cellData) => {
-      if (
-        !isSalesReport ||
-        cellData.section !== "body"
-      ) {
-        return;
-      }
 
-      const row = cellData.row.raw;
+didParseCell: (cellData) => {
+  if (
+    !isSalesReport ||
+    cellData.section !== "body"
+  ) {
+    return;
+  }
 
-      const firstCell = String(
-        row?.[0] ?? ""
-      ).trim();
+  const row = cellData.row.raw;
+  const firstCell = String(row?.[0] ?? "").trim();
+  const styles = cellData.cell.styles;
 
-      const styles = cellData.cell.styles;
+  // Customer Shop Total - Light Blue
+  if (firstCell.startsWith("Shop Total (")) {
+    styles.fillColor = [220, 234, 255];
+    styles.textColor = [25, 55, 110];
+    styles.fontStyle = "bold";
+    styles.lineWidth = 0.25;
+    styles.lineColor = [160, 185, 220];
+    return;
+  }
 
-      // Customer Shop Total - Light Blue
-      if (firstCell.startsWith("Shop Total (")) {
-        styles.fillColor = [220, 234, 255];
-        styles.textColor = [25, 55, 110];
-        styles.fontStyle = "bold";
-        styles.lineWidth = 0.25;
-        styles.lineColor = [160, 185, 220];
-        return;
-      }
+  // Live Rate / Meat Rate heading
+  if (
+    firstCell === "Live Rate Purchases" ||
+    firstCell === "Meat Rate Purchases" ||
+    firstCell === "Legacy / Unclassified Purchases"
+  ) {
+    styles.fillColor = [235, 239, 250];
+    styles.textColor = [45, 65, 125];
+    styles.fontStyle = "bold";
+    return;
+  }
 
-      // Live Rate / Meat Rate heading
-      if (
-        firstCell === "Live Rate Purchases" ||
-        firstCell === "Meat Rate Purchases" ||
-        firstCell ===
-          "Legacy / Unclassified Purchases"
-      ) {
-        styles.fillColor = [235, 239, 250];
-        styles.textColor = [45, 65, 125];
-        styles.fontStyle = "bold";
-        return;
-      }
+  // Identify total labels across all columns
+  const rowLabels = Array.isArray(row)
+    ? row.map(value => String(value ?? "").trim())
+    : [];
 
-      // Section Total - Light Blue
-      if (firstCell === "SECTION TOTAL") {
-        styles.fillColor = [213, 230, 255];
-        styles.textColor = [25, 55, 110];
-        styles.fontStyle = "bold";
-        styles.lineWidth = 0.3;
-        styles.lineColor = [120, 150, 200];
-        return;
-      }
+  const totalLabel = rowLabels.find(value =>
+    /^(Live Rate Total|Meat Rate Total|.*Grand Total|OVERALL LIVE TOTAL|OVERALL MEAT TOTAL|OVERALL GRAND TOTAL|SECTION TOTAL|GRAND TOTAL)$/i.test(value)
+  );
 
-      // Grand Total - Dark Blue
-      if (firstCell === "GRAND TOTAL") {
-        styles.fillColor = [65, 85, 155];
-        styles.textColor = [255, 255, 255];
-        styles.fontStyle = "bold";
-        styles.lineWidth = 0.3;
-        styles.lineColor = [65, 85, 155];
-        return;
-      }
+  // Live Rate Total - Light Blue
+  if (
+    totalLabel === "Live Rate Total" ||
+    totalLabel === "OVERALL LIVE TOTAL"
+  ) {
+    styles.fillColor = [220, 235, 255];
+    styles.textColor = [25, 65, 125];
+    styles.fontStyle = "bold";
+    styles.lineWidth = 0.4;
+    styles.lineColor = [100, 145, 205];
+    return;
+  }
 
-      const paymentStatus =
-        rowStatuses[cellData.row.index];
+  // Meat Rate Total - Light Purple
+  if (
+    totalLabel === "Meat Rate Total" ||
+    totalLabel === "OVERALL MEAT TOTAL"
+  ) {
+    styles.fillColor = [239, 228, 255];
+    styles.textColor = [105, 45, 155];
+    styles.fontStyle = "bold";
+    styles.lineWidth = 0.4;
+    styles.lineColor = [165, 125, 210];
+    return;
+  }
 
-      // Unpaid - Light Red
-      if (paymentStatus === "unpaid") {
-        styles.fillColor = [255, 220, 220];
-        styles.textColor = [160, 30, 30];
-      }
+  // Customer Grand Total - Dark Blue
+  if (totalLabel?.toLowerCase().includes("grand total")) {
+    styles.fillColor = [65, 85, 155];
+    styles.textColor = [255, 255, 255];
+    styles.fontStyle = "bold";
+    styles.lineWidth = 0.6;
+    styles.lineColor = [45, 65, 125];
+    return;
+  }
 
-      // Partial - Light Yellow
-      else if (paymentStatus === "partial") {
-        styles.fillColor = [255, 245, 190];
-        styles.textColor = [120, 85, 0];
-      }
+  // Other Section Total
+  if (
+    totalLabel === "SECTION TOTAL" ||
+    totalLabel === "GRAND TOTAL"
+  ) {
+    styles.fillColor = [213, 230, 255];
+    styles.textColor = [25, 55, 110];
+    styles.fontStyle = "bold";
+    styles.lineWidth = 0.4;
+    styles.lineColor = [120, 150, 200];
+    return;
+  }
 
-      // Paid - White
-      else if (paymentStatus === "paid") {
-        styles.fillColor = [255, 255, 255];
-        styles.textColor = [40, 40, 40];
-      }
-    },
+  const paymentStatus = rowStatuses[cellData.row.index];
+
+  // Unpaid - Light Red
+  if (paymentStatus === "unpaid") {
+    styles.fillColor = [255, 220, 220];
+    styles.textColor = [160, 30, 30];
+  }
+
+  // Partial - Light Yellow
+  else if (paymentStatus === "partial") {
+    styles.fillColor = [255, 245, 190];
+    styles.textColor = [120, 85, 0];
+  }
+
+  // Paid - White
+  else if (paymentStatus === "paid") {
+    styles.fillColor = [255, 255, 255];
+    styles.textColor = [40, 40, 40];
+  }
+},
 
     didDrawPage: () => {
       const pageNumber = doc.getNumberOfPages();

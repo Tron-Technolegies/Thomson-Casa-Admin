@@ -12,6 +12,7 @@ export default function AddCustomerModal({ isOpen, onClose, onSuccess }) {
     email: "",
     gst_number: "",
     customer_type: "regular",
+    pricing_preference: "both",
     status: "active",
     address: ""
   });
@@ -33,9 +34,16 @@ export default function AddCustomerModal({ isOpen, onClose, onSuccess }) {
       if (response.success) {
         if (onSuccess) onSuccess();
         setFormData({
-          customer_name: "", company_name: "", contact_person: "", 
-          phone: "", email: "", gst_number: "", customer_type: "regular", 
-          status: "active", address: ""
+            customer_name: "",
+            company_name: "",
+            contact_person: "",
+            phone: "",
+            email: "",
+            gst_number: "",
+            customer_type: "regular",
+            pricing_preference: "both",
+            status: "active",
+            address: ""
         });
         onClose();
       } else {
@@ -205,6 +213,29 @@ export default function AddCustomerModal({ isOpen, onClose, onSuccess }) {
 
               </div>
 
+            </div>
+
+
+            {/* Pricing Preference */}
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-600">
+                Pricing Preference
+              </label>
+
+              <div className="relative">
+                <select
+                  name="pricing_preference"
+                  value={formData.pricing_preference}
+                  onChange={handleChange}
+                  className="h-13 w-full appearance-none rounded-2xl border border-gray-300 px-5 outline-none focus:border-[#4B5EAA]"
+                >
+                  <option value="live_only">Live Rate Only</option>
+                  <option value="meat_only">Meat Rate Only</option>
+                  <option value="both">Both Live Rate & Meat Rate</option>
+                </select>
+
+                <FiChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 text-gray-500" />
+              </div>
             </div>
 
             {/* Status */}

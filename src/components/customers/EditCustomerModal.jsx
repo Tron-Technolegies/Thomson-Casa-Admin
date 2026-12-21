@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from "react";
 import { IoClose } from "react-icons/io5";
 import { FiChevronDown } from "react-icons/fi";
@@ -12,9 +13,11 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
     email: "",
     gst_number: "",
     customer_type: "regular",
+    pricing_preference: "both",
     status: "active",
     address: ""
   });
+
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -28,6 +31,7 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
         email: customer.email || "",
         gst_number: customer.gst_number || "",
         customer_type: customer.customer_type || "regular",
+        pricing_preference: customer.pricing_preference || "both",
         status: customer.status || "active",
         address: customer.address || ""
       });
@@ -37,15 +41,23 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
   if (!isOpen) return null;
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    setFormData({
+      ...formData,
+      [e.target.name]: e.target.value
+    });
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     setLoading(true);
+
     try {
-      const response = await api.put(`/admin/customers/${customer.id}/edit/`, formData);
+      const response = await api.put(
+        `/admin/customers/${customer.id}/edit/`,
+        formData
+      );
+
       if (response.success) {
         if (onSuccess) onSuccess();
         onClose();
@@ -65,7 +77,6 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
       <div className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white shadow-2xl">
 
         {/* Header */}
-
         <div className="flex items-center justify-between border-b border-gray-200 px-8 py-6">
 
           <h2 className="text-4xl font-bold text-gray-900">
@@ -81,15 +92,15 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
 
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="p-8"
-        >
-          {error && <p className="mb-4 text-red-500">{error}</p>}
+        <form onSubmit={handleSubmit} className="p-8">
+
+          {error && (
+            <p className="mb-4 text-red-500">{error}</p>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
 
             {/* Customer Name */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Customer Name
@@ -106,7 +117,6 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
             </div>
 
             {/* Company */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Company Name
@@ -123,7 +133,6 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
             </div>
 
             {/* Contact */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Contact Person
@@ -140,7 +149,6 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
             </div>
 
             {/* Phone */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Phone
@@ -157,7 +165,6 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
             </div>
 
             {/* Email */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Email
@@ -174,7 +181,6 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
             </div>
 
             {/* GST */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 GST Number
@@ -191,15 +197,13 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
             </div>
 
             {/* Customer Type */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Customer Type
               </label>
 
               <div className="relative">
-
-                <select 
+                <select
                   name="customer_type"
                   value={formData.customer_type}
                   onChange={handleChange}
@@ -211,21 +215,39 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
                 </select>
 
                 <FiChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 text-gray-500" />
-
               </div>
+            </div>
 
+            {/* Pricing Preference */}
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-600">
+                Pricing Preference
+              </label>
+
+              <div className="relative">
+                <select
+                  name="pricing_preference"
+                  value={formData.pricing_preference}
+                  onChange={handleChange}
+                  className="h-13 w-full appearance-none rounded-2xl border border-gray-300 px-5 outline-none focus:border-[#4B5EAA]"
+                >
+                  <option value="live_only">Live Rate Only</option>
+                  <option value="meat_only">Meat Rate Only</option>
+                  <option value="both">Both Live Rate & Meat Rate</option>
+                </select>
+
+                <FiChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 text-gray-500" />
+              </div>
             </div>
 
             {/* Status */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Status
               </label>
 
               <div className="relative">
-
-                <select 
+                <select
                   name="status"
                   value={formData.status}
                   onChange={handleChange}
@@ -236,15 +258,11 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
                 </select>
 
                 <FiChevronDown className="absolute right-5 top-1/2 -translate-y-1/2 text-gray-500" />
-
               </div>
-
             </div>
 
             {/* Address */}
-
             <div className="md:col-span-2">
-
               <label className="mb-2 block text-sm font-medium text-gray-600">
                 Address
               </label>
@@ -257,13 +275,11 @@ export default function EditCustomerModal({ isOpen, onClose, customer, onSuccess
                 placeholder="Street address, City, State"
                 className="w-full rounded-2xl border border-gray-300 px-5 py-4 resize-none outline-none focus:border-[#4B5EAA]"
               />
-
             </div>
 
           </div>
 
           {/* Footer */}
-
           <div className="mt-10 flex flex-col-reverse gap-4 md:flex-row md:justify-center">
 
             <button
