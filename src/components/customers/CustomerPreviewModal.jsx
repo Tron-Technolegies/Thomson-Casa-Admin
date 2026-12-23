@@ -322,6 +322,63 @@ export default function CustomerPreviewModal({
   const summary = ledger.summary || zeroLedger.summary;
   const transactions = ledger.transactions || [];
 
+  const displayTransactions = (() => {
+    const grouped = new Map();
+
+    transactions.forEach((row) => {
+      const isPayment =
+        row.transaction_type === "invoice_payment" ||
+        row.transaction_type === "advance_receipt";
+
+      // Keep purchases and other transactions separate
+      if (!isPayment) {
+        grouped.set(`single-${row.id}`, { ...row });
+        return;
+      }
+
+      // Group by DATE + PAYMENT METHOD
+      const paymentMethod = String(
+        row.particulars || "Other Payment"
+      ).trim();
+
+      const date = row.date || "Unknown Date";
+
+      const key = `${date}-${paymentMethod.toLowerCase()}`;
+
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          ...row,
+          id: key,
+          date: date,
+          particulars: paymentMethod,
+          payment_count: 0,
+          debit: 0,
+          credit: 0,
+          quantity_kg: null,
+          rate_per_kg: null,
+        });
+      }
+
+      const existing = grouped.get(key);
+
+      existing.debit += Number(row.debit || 0);
+      existing.credit += Number(row.credit || 0);
+
+
+      existing.payment_count += 1;
+
+      existing.particulars =
+        `${paymentMethod} (${existing.payment_count} times)`;
+
+      // Keep the latest running balance
+      existing.balance = row.balance;
+      existing.balance_side = row.balance_side;
+    });
+
+    return Array.from(grouped.values());
+  })();
+
+
   const canExport =
     !loadingLedger &&
     !ledgerError &&
@@ -378,7 +435,7 @@ export default function CustomerPreviewModal({
       ],
     ];
 
-    transactions.forEach((row) => {
+    displayTransactions.forEach((row) => {
       rows.push([
         dateFormat(row.date),
         row.particulars || "",
@@ -929,13 +986,14 @@ export default function CustomerPreviewModal({
                         </td>
                       </tr>
 
-                      {transactions.map((row, index) => (
+                      {displayTransactions.map((row, index) => (
+                        
                         <tr
                           key={row.id || index}
                           className="hover:bg-gray-50"
                         >
                           <td className="whitespace-nowrap px-3 py-3">
-                            {dateFormat(row.date)}
+                              {dateFormat(row.date)}
                           </td>
 
                           <td className="px-3 py-3 font-medium">
@@ -979,7 +1037,7 @@ export default function CustomerPreviewModal({
                         </tr>
                       ))}
 
-                      {transactions.length === 0 && (
+                      {displayTransactions.length === 0 && (
                         <tr>
                           <td
                             colSpan={7}
